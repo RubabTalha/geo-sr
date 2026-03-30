@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoSR Studio — Offline Geospatial Super-Resolution</title>
+    <style>
+        @font-face {
+            font-family: 'Space Grotesk';
+            src: url('fonts/SpaceGrotesk-Variable.woff2') format('woff2');
+            font-weight: 300 700;
+            font-style: normal;
+            font-display: swap;
+        }
+    </style>
+    <link rel="stylesheet" href="css/font-awesome.min.css">
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+    <div class="bg-ambient">
+        <div class="bg-blob blob-1"></div>
+        <div class="bg-blob blob-2"></div>
+        <div class="bg-blob blob-3"></div>
+    </div>
+
+    <header class="app-header">
+        <div class="header-inner">
+            <div class="logo-group">
+                <div class="logo-icon"><i class="fas fa-satellite"></i></div>
+                <div class="logo-text">
+                    <h1>GeoSR Studio</h1>
+                    <p class="tagline">Offline Geospatial Super-Resolution Pipeline</p>
+                </div>
+            </div>
+            <div class="header-badge"><i class="fas fa-lock"></i> 100% Offline — Zero Network Calls</div>
+        </div>
+    </header>
+
+    <nav class="stepper">
+        <div class="stepper-inner">
+            <button class="step-item active" data-step="1"><span class="step-num">1</span><span class="step-label">Upload</span></button>
+            <div class="step-line"></div>
+            <button class="step-item" data-step="2"><span class="step-num">2</span><span class="step-label">Configure</span></button>
+            <div class="step-line"></div>
+            <button class="step-item" data-step="3"><span class="step-num">3</span><span class="step-label">Process</span></button>
+            <div class="step-line"></div>
+            <button class="step-item" data-step="4"><span class="step-num">4</span><span class="step-label">Results</span></button>
+        </div>
+    </nav>
+
+    <main class="main-content">
+
+        <!-- STEP 1 -->
+        <section class="step-panel active" id="step-1">
+            <div class="section-header">
+                <h2><i class="fas fa-cloud-upload-alt"></i> Upload Geospatial Data</h2>
+                <p>Provide your GeoTIFF and associated metadata files. The primary .tif file is required; others are optional.</p>
+            </div>
+            <div class="upload-grid">
+                <div class="card upload-card primary-upload" id="drop-zone-tif">
+                    <div class="upload-icon"><i class="fas fa-file-image"></i></div>
+                    <h3>Primary GeoTIFF</h3>
+                    <p class="upload-hint">16-bit .tif — Required</p>
+                    <div class="file-info" id="tif-info"></div>
+                    <label class="upload-btn"><i class="fas fa-folder-open"></i> Browse File<input type="file" accept=".tif,.tiff" id="input-tif" hidden></label>
+                </div>
+                <div class="card upload-card aux-upload">
+                    <h3><i class="fas fa-puzzle-piece"></i> Associated Files</h3>
+                    <div class="aux-slots">
+                        <div class="aux-slot" id="slot-ovr">
+                            <span class="aux-label">.tif.ovr</span>
+                            <span class="aux-status" id="status-ovr">Optional</span>
+                            <label class="aux-btn"><i class="fas fa-plus"></i><input type="file" accept=".ovr" id="input-ovr" hidden></label>
+                        </div>
+                        <div class="aux-slot" id="slot-auxxml">
+                            <span class="aux-label">.tif.aux.xml</span>
+                            <span class="aux-status" id="status-auxxml">Optional</span>
+                            <label class="aux-btn"><i class="fas fa-plus"></i><input type="file" accept=".xml" id="input-auxxml" hidden></label>
+                        </div>
+                        <div class="aux-slot" id="slot-tfw">
+                            <span class="aux-label">.tfw</span>
+                            <span class="aux-status" id="status-tfw">Optional</span>
+                            <label class="aux-btn"><i class="fas fa-plus"></i><input type="file" accept=".tfw,.tfwx" id="input-tfw" hidden></label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="validation-area" id="validation-area"></div>
+            <div class="step-actions">
+                <button class="btn btn-primary btn-next" id="btn-to-step2" disabled>Continue to Configuration <i class="fas fa-arrow-right"></i></button>
+            </div>
+        </section>
+
+        <!-- STEP 2 -->
+        <section class="step-panel" id="step-2">
+            <div class="section-header">
+                <h2><i class="fas fa-sliders-h"></i> Review & Configure</h2>
+                <p>Verify input metadata and adjust processing parameters.</p>
+            </div>
+            <div class="config-grid">
+                <div class="card meta-card">
+                    <h3><i class="fas fa-info-circle"></i> Input Metadata</h3>
+                    <div class="meta-grid" id="meta-grid"></div>
+                </div>
+                <div class="card config-card">
+                    <h3><i class="fas fa-cogs"></i> Processing Parameters</h3>
+                    <div class="config-params">
+                        <div class="param-group">
+                            <label>Enhancement Pipeline</label>
+                            <select id="cfg-method">
+                                <option value="lanczos-ibp-edge">Lanczos + IBP + Edge (Recommended)</option>
+                                <option value="lanczos-ibp">Lanczos + IBP Only</option>
+                                <option value="lanczos-edge">Lanczos + Edge Only</option>
+                                <option value="lanczos">Lanczos Only (Fastest)</option>
+                            </select>
+                        </div>
+                        <div class="param-group">
+                            <label>IBP Iterations <span class="param-value" id="val-ibp">5</span></label>
+                            <input type="range" id="cfg-ibp" min="1" max="10" value="5">
+                            <div class="range-labels"><span>1</span><span>10</span></div>
+                        </div>
+                        <div class="param-group">
+                            <label>Edge Sharpening <span class="param-value" id="val-edge">50%</span></label>
+                            <input type="range" id="cfg-edge" min="0" max="100" value="50">
+                            <div class="range-labels"><span>0%</span><span>100%</span></div>
+                        </div>
+                        <div class="param-group">
+                            <label>Spectral Preservation</label>
+                            <div class="toggle-wrap"><input type="checkbox" id="cfg-spectral" checked><span class="toggle-slider"></span></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card estimate-card">
+                    <h3><i class="fas fa-calculator"></i> Output Estimate</h3>
+                    <div class="estimate-grid" id="estimate-grid"></div>
+                </div>
+            </div>
+            <div class="step-actions">
+                <button class="btn btn-ghost" id="btn-back-step1"><i class="fas fa-arrow-left"></i> Back</button>
+                <button class="btn btn-primary btn-next" id="btn-to-step3">Start Processing <i class="fas fa-play"></i></button>
+            </div>
+        </section>
+
+        <!-- STEP 3 -->
+        <section class="step-panel" id="step-3">
+            <div class="section-header">
+                <h2><i class="fas fa-microchip"></i> Processing</h2>
+                <p>Super-resolution computation is running locally in a background thread.</p>
+            </div>
+            <div class="processing-layout">
+                <div class="card progress-card">
+                    <div class="progress-main">
+                        <div class="progress-ring-wrap">
+                            <svg class="progress-ring" viewBox="0 0 120 120">
+                                <circle class="ring-bg" cx="60" cy="60" r="54"/>
+                                <circle class="ring-fill" cx="60" cy="60" r="54" id="progress-ring"/>
+                            </svg>
+                            <div class="ring-text" id="progress-pct">0%</div>
+                        </div>
+                        <div class="progress-details">
+                            <div class="progress-step" id="progress-step">Initializing...</div>
+                            <div class="progress-sub" id="progress-sub">Preparing worker thread</div>
+                            <div class="progress-bar-wrap"><div class="progress-bar-fill" id="progress-bar"></div></div>
+                        </div>
+                    </div>
+                    <div class="band-progress" id="band-progress"></div>
+                </div>
+                <div class="card info-card">
+                    <h3><i class="fas fa-lightbulb"></i> Pipeline Stages</h3>
+                    <div class="pipeline-stages">
+                        <div class="stage" id="stage-lanczos"><span class="stage-icon"><i class="fas fa-expand-arrows-alt"></i></span><span class="stage-name">Lanczos-3 Upscaling</span><span class="stage-badge pending">Pending</span></div>
+                        <div class="stage" id="stage-ibp"><span class="stage-icon"><i class="fas fa-sync-alt"></i></span><span class="stage-name">Iterative Back-Projection</span><span class="stage-badge pending">Pending</span></div>
+                        <div class="stage" id="stage-edge"><span class="stage-icon"><i class="fas fa-draw-polygon"></i></span><span class="stage-name">Edge Enhancement</span><span class="stage-badge pending">Pending</span></div>
+                        <div class="stage" id="stage-spectral"><span class="stage-icon"><i class="fas fa-palette"></i></span><span class="stage-name">Spectral Consistency</span><span class="stage-badge pending">Pending</span></div>
+                        <div class="stage" id="stage-finalize"><span class="stage-icon"><i class="fas fa-file-export"></i></span><span class="stage-name">Finalize 16-bit Output</span><span class="stage-badge pending">Pending</span></div>
+                    </div>
+                </div>
+            </div>
+            <div class="step-actions">
+                <button class="btn btn-danger" id="btn-cancel"><i class="fas fa-stop"></i> Cancel Processing</button>
+            </div>
+        </section>
+
+        <!-- STEP 4 -->
+        <section class="step-panel" id="step-4">
+            <div class="section-header">
+                <h2><i class="fas fa-check-circle"></i> Results</h2>
+                <p>Preview the enhanced output and download files.</p>
+            </div>
+            <div class="results-layout">
+                <div class="card preview-card">
+                    <div class="preview-controls">
+                        <div class="preview-tabs">
+                            <button class="preview-tab active" data-view="compare">Compare</button>
+                            <button class="preview-tab" data-view="before">Original</button>
+                            <button class="preview-tab" data-view="after">Enhanced</button>
+                        </div>
+                        <div class="preview-band-select"><label>Band:</label><select id="preview-band"></select></div>
+                    </div>
+                    <div class="preview-canvas-wrap" id="preview-wrap">
+                        <canvas id="canvas-before"></canvas>
+                        <canvas id="canvas-after"></canvas>
+                        <div class="compare-slider" id="compare-slider"><div class="slider-line"></div><div class="slider-handle"><i class="fas fa-arrows-alt-h"></i></div></div>
+                        <div class="preview-label label-before">Original (10m/px)</div>
+                        <div class="preview-label label-after">Enhanced (1m/px)</div>
+                    </div>
+                </div>
+                <div class="results-sidebar">
+                    <div class="card quality-card">
+                        <h3><i class="fas fa-chart-bar"></i> Quality Metrics</h3>
+                        <div class="metrics-grid" id="metrics-grid"></div>
+                    </div>
+                    <div class="card download-card">
+                        <h3><i class="fas fa-download"></i> Download Output</h3>
+                        <div class="download-list">
+                            <button class="download-item" id="dl-tif"><i class="fas fa-file-image"></i><div><span class="dl-name" id="dl-tif-name">output_SR.tif</span><span class="dl-size" id="dl-tif-size">—</span></div></button>
+                            <button class="download-item" id="dl-tfw"><i class="fas fa-file-alt"></i><div><span class="dl-name" id="dl-tfw-name">output_SR.tfw</span><span class="dl-size">~150 B</span></div></button>
+                        </div>
+                    </div>
+                    <div class="card note-card">
+                        <h3><i class="fas fa-info-circle"></i> Note</h3>
+                        <p>This pipeline uses classical super-resolution (Lanczos + IBP + Edge Enhancement). For S2DR3T-level quality, an ONNX model file is required — the architecture supports plugging one in.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="step-actions">
+                <button class="btn btn-ghost" id="btn-restart"><i class="fas fa-redo"></i> Process Another File</button>
+            </div>
+        </section>
+
+    </main>
+
+    <div class="toast-container" id="toast-container"></div>
+     
+    <script src="js/pako.js"></script>
+    <script src="js/geotiff.js"></script>
+    <script src="js/file-handler.js"></script>
+    <script src="js/geotiff-io.js"></script>
+    <script src="js/preview.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
