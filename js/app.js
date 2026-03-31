@@ -2,7 +2,7 @@ var App = (function() {
     'use strict';
 
     var state = {
-        currentStep: 1, inputMeta: null, inputBandMeans: null,
+        currentStep: 1, inputMeta: null, inputBandMeans: null, inputBandsCopy: null,
         tfwData: null, outputBands: null, outputDims: null,
         worker: null, processing: false, qualityMetrics: null,
         outputTifBlob: null, outputTfwText: null
@@ -54,17 +54,20 @@ var App = (function() {
             meta._fileName = fileName; state.inputMeta = meta;
             state.inputBandMeans = [];
             for (var b = 0; b < meta.bands.length; b++) { var sum = 0; for (var i = 0; i < meta.bands[b].length; i++) sum += meta.bands[b][i]; state.inputBandMeans.push(sum / meta.bands[b].length); }
+            
+            /* CRITICAL FIX: Copy bands BEFORE worker detaches the buffers */
+            state.inputBandsCopy = meta.bands.map(function(b) { return new Uint16Array(b.buffer.slice(0)); });
+
             var readTfw = files.tfw ? GeoTIFFIO.readTFW(files.tfw) : Promise.resolve(null);
             return readTfw.then(function(tfw) {
                 state.tfwData = tfw;
-                if (meta.bitsPerSample !== 16) showToast('Warning: Input is ' + meta.bitsPerSample + '-bit, not 16-bit.', 'error');
-                if (meta.areaKm2 < 4) showToast('Warning: Area ' + meta.areaKm2.toFixed(1) + ' km\u00B2 below 4 km\u00B2 minimum.', 'error');
+                if (meta.bitsPerSample !== 16) showToast('Warning: Input is ' + meta.bitsPerSample + '-bit.', 'error');
+                if (meta.areaKm2 < 4) showToast('Warning: Area ' + meta.areaKm2.toFixed(1) + ' km\u00B2 below 4 km\u00B2.', 'error');
                 if ((!meta.bbox || meta.bbox[0] === meta.bbox[2]) && tfw) {
                     meta.origin = [tfw.xOrigin, tfw.yOrigin]; meta.resolution = [tfw.pixelWidth, tfw.pixelHeight];
                     meta.bbox = [tfw.xOrigin, tfw.yOrigin + tfw.pixelHeight * meta.height, tfw.xOrigin + tfw.pixelWidth * meta.width, tfw.yOrigin];
                     meta.areaKm2 = Math.abs(tfw.pixelWidth * meta.width * tfw.pixelHeight * meta.height) / 1e6;
                     meta.xCoverageKm = Math.abs(tfw.pixelWidth * meta.width) / 1000; meta.yCoverageKm = Math.abs(tfw.pixelHeight * meta.height) / 1000;
-                    showToast('Georeferencing from .tfw file.', 'info');
                 }
                 var dims = GeoTIFFIO.computeOutputDims(meta); state.outputDims = dims;
                 document.getElementById('meta-grid').innerHTML = mi('Width', meta.width + ' px') + mi('Height', meta.height + ' px') + mi('Bands', meta.samplesPerPixel) + mi('Bit Depth', meta.bitsPerSample + '-bit') + mi('X Res', Math.abs(meta.resolution[0]).toFixed(2) + ' m/px') + mi('Y Res', Math.abs(meta.resolution[1]).toFixed(2) + ' m/px') + mi('Coverage', meta.xCoverageKm.toFixed(1) + ' \u00D7 ' + meta.yCoverageKm.toFixed(1) + ' km') + mi('Area', meta.areaKm2.toFixed(1) + ' km\u00B2');
@@ -74,7 +77,7 @@ var App = (function() {
                 for (var b2 = 0; b2 < meta.samplesPerPixel; b2++) { bp.innerHTML += '<div class="band-item" id="band-prog-' + b2 + '"><span class="band-label">Band ' + (b2 + 1) + '</span><div class="band-bar-wrap"><div class="band-bar" id="band-bar-' + b2 + '"></div></div><span class="band-status" id="band-stat-' + b2 + '">Waiting</span></div>'; }
                 goToStep(2); showToast('Metadata loaded successfully.', 'success');
             });
-        }).catch(function(err) { console.error(err); showToast('Failed to read GeoTIFF: ' + err.message, 'error'); });
+        }).catch(function(err) { console.error(err); showToast('Read error: ' + err.message, 'error'); });
     }
 
     function startProcessing() {
@@ -137,40 +140,22 @@ var App = (function() {
         writeOutput(bandResults);
     }
 
-    /* ========== ZERO-COPY TIFF HEADER BUILDER ========== */
     function buildTiffHeader(numBands, w, h, origin, yResSign) {
         var stripBytes = w * h * 2;
-        var ifdStart = 8, numTags = 12;
-        var ifdSize = 2 + (numTags * 12) + 4;
+        var ifdStart = 8, numTags = 12, ifdSize = 2 + (numTags * 12) + 4;
         var dataSize = 6 + 12 + 12 + 6 + 24 + 48;
         var dataStart = ifdStart + ifdSize;
         var stripStart = dataStart + dataSize;
-        var headerSize = stripStart;
-        
-        var buffer = new ArrayBuffer(headerSize);
-        var dv = new DataView(buffer);
-        
-        dv.setUint8(0, 0x49); dv.setUint8(1, 0x49);
-        dv.setUint16(2, 42, true);
-        dv.setUint32(6, ifdStart, true);
-        
-        var p = ifdStart;
-        dv.setUint16(p, numTags, true); p += 2;
+        var buffer = new ArrayBuffer(stripStart), dv = new DataView(buffer);
+        dv.setUint8(0, 0x49); dv.setUint8(1, 0x49); dv.setUint16(2, 42, true); dv.setUint32(6, ifdStart, true);
+        var p = ifdStart; dv.setUint16(p, numTags, true); p += 2;
         function tag(t, type, cnt, val) { dv.setUint16(p, t, true); p += 2; dv.setUint16(p, type, true); p += 2; dv.setUint32(p, cnt, true); p += 4; dv.setUint32(p, val, true); p += 4; }
-        
-        tag(256, 4, 1, w); tag(257, 4, 1, h);
-        tag(258, 3, numBands, dataStart); dataStart += 6;
-        tag(259, 3, 1, 1);
-        tag(262, 3, 1, 1);
-        tag(273, 4, numBands, dataStart); dataStart += 12;
-        tag(277, 3, 1, numBands);
-        tag(278, 4, 1, h);
-        tag(279, 4, numBands, dataStart); dataStart += 12;
-        tag(339, 3, numBands, dataStart); dataStart += 6;
-        tag(33550, 12, 3, dataStart); dataStart += 24;
+        tag(256, 4, 1, w); tag(257, 4, 1, h); tag(258, 3, numBands, dataStart); dataStart += 6;
+        tag(259, 3, 1, 1); tag(262, 3, 1, 1); tag(273, 4, numBands, dataStart); dataStart += 12;
+        tag(277, 3, 1, numBands); tag(278, 4, 1, h); tag(279, 4, numBands, dataStart); dataStart += 12;
+        tag(339, 3, numBands, dataStart); dataStart += 6; tag(33550, 12, 3, dataStart); dataStart += 24;
         tag(33922, 12, 6, dataStart); dataStart += 48;
         dv.setUint32(p, 0, true);
-        
         var d = ifdStart + ifdSize;
         for(var i=0; i<numBands; i++) { dv.setUint16(d, 16, true); d+=2; }
         for(var i=0; i<numBands; i++) { dv.setUint32(d, stripStart + i * stripBytes, true); d+=4; }
@@ -179,41 +164,40 @@ var App = (function() {
         dv.setFloat64(d, 1.0, true); d+=8; dv.setFloat64(d, yResSign, true); d+=8; dv.setFloat64(d, 0.0, true); d+=8;
         dv.setFloat64(d, 0.0, true); d+=8; dv.setFloat64(d, 0.0, true); d+=8; dv.setFloat64(d, 0.0, true); d+=8;
         dv.setFloat64(d, origin[0], true); d+=8; dv.setFloat64(d, origin[1], true); d+=8; dv.setFloat64(d, 0.0, true); d+=8;
-        
         return buffer;
     }
 
-    /* ========== ZERO-COPY OUTPUT WRITE ========== */
     function writeOutput(bands) {
         var meta = state.inputMeta, dims = state.outputDims;
         var yResSign = meta.resolution[1] < 0 ? -1 : 1;
         document.getElementById('progress-step').textContent = 'Writing output GeoTIFF...';
         document.getElementById('progress-sub').textContent = 'Generating file...';
-        
         setTimeout(function() {
-            /* Build 266-byte header only */
-            var headerBuffer = buildTiffHeader(bands.length, dims.outWidth, dims.outHeight, meta.origin, yResSign);
-            
-            /* Pass header + band buffers by REFERENCE into Blob. Zero memory copy! */
-            var blobParts = [headerBuffer];
-            for (var i = 0; i < bands.length; i++) {
-                blobParts.push(bands[i].buffer);
+            try {
+                var headerBuffer = buildTiffHeader(bands.length, dims.outWidth, dims.outHeight, meta.origin, yResSign);
+                var blobParts = [headerBuffer];
+                for (var i = 0; i < bands.length; i++) { blobParts.push(bands[i].buffer); }
+                state.outputTifBlob = new Blob(blobParts, { type: 'image/tiff' });
+                var sizeMB = (state.outputTifBlob.size / (1024 * 1024)).toFixed(1);
+                var outName = meta._fileName.replace(/\.(tif|tiff)$/i, '_SR.tif');
+                document.getElementById('dl-tif-name').textContent = outName;
+                document.getElementById('dl-tif-size').textContent = sizeMB + ' MB';
+                var tfwName = meta._fileName.replace(/\.(tif|tiff)$/i, '_SR.tfw');
+                state.outputTfwText = GeoTIFFIO.generateTFW(meta.origin, yResSign);
+                document.getElementById('dl-tfw-name').textContent = tfwName;
+
+                /* FIX: Use copied bands for preview instead of detached originals */
+                var safeMeta = Object.assign({}, meta, { bands: state.inputBandsCopy });
+                showQualityMetrics();
+                Preview.populateBandSelect(meta.samplesPerPixel);
+                Preview.showPreview(safeMeta, state.outputBands, 0);
+                document.getElementById('preview-band').onchange = function() { Preview.showPreview(safeMeta, state.outputBands, parseInt(this.value)); };
+                goToStep(4);
+                showToast('Processing complete! Download your files below.', 'success');
+            } catch(err) {
+                console.error('Write error:', err);
+                showToast('Write failed: ' + err.message, 'error');
             }
-            state.outputTifBlob = new Blob(blobParts, { type: 'image/tiff' });
-            
-            var sizeMB = (state.outputTifBlob.size / (1024 * 1024)).toFixed(1);
-            var outName = meta._fileName.replace(/\.(tif|tiff)$/i, '_SR.tif');
-            document.getElementById('dl-tif-name').textContent = outName;
-            document.getElementById('dl-tif-size').textContent = sizeMB + ' MB';
-            var tfwName = meta._fileName.replace(/\.(tif|tiff)$/i, '_SR.tfw');
-            state.outputTfwText = GeoTIFFIO.generateTFW(meta.origin, yResSign);
-            document.getElementById('dl-tfw-name').textContent = tfwName;
-            showQualityMetrics();
-            Preview.populateBandSelect(meta.samplesPerPixel);
-            Preview.showPreview(meta, state.outputBands, 0);
-            document.getElementById('preview-band').onchange = function() { Preview.showPreview(meta, state.outputBands, parseInt(this.value)); };
-            goToStep(4);
-            showToast('Processing complete! Output ready for download.', 'success');
         }, 50);
     }
 
@@ -228,7 +212,7 @@ var App = (function() {
     function cancelProcessing() { if (state.worker) state.worker.postMessage({ type: 'cancel' }); state.processing = false; goToStep(2); }
     function downloadTif() { if (!state.outputTifBlob) return; var a = document.createElement('a'); a.href = URL.createObjectURL(state.outputTifBlob); a.download = document.getElementById('dl-tif-name').textContent; a.click(); URL.revokeObjectURL(a.href); showToast('Downloading output GeoTIFF.', 'success'); }
     function downloadTfw() { if (!state.outputTfwText) return; var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([state.outputTfwText], { type: 'text/plain' })); a.download = document.getElementById('dl-tfw-name').textContent; a.click(); URL.revokeObjectURL(a.href); showToast('Downloading world file.', 'success'); }
-    function resetAll() { if (state.worker) { state.worker.postMessage({ type: 'cancel' }); state.worker.terminate(); } state = { currentStep: 1, inputMeta: null, inputBandMeans: null, tfwData: null, outputBands: null, outputDims: null, worker: null, processing: false, qualityMetrics: null, outputTifBlob: null, outputTfwText: null }; FileHandler.reset(); goToStep(1); showToast('Reset complete.', 'info'); }
+    function resetAll() { if (state.worker) { state.worker.postMessage({ type: 'cancel' }); state.worker.terminate(); } state = { currentStep: 1, inputMeta: null, inputBandMeans: null, inputBandsCopy: null, tfwData: null, outputBands: null, outputDims: null, worker: null, processing: false, qualityMetrics: null, outputTifBlob: null, outputTfwText: null }; FileHandler.reset(); goToStep(1); showToast('Reset complete.', 'info'); }
 
     function init() {
         FileHandler.init(); Preview.init();
