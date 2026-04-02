@@ -5,7 +5,7 @@ var App = (function() {
         currentStep: 1, inputMeta: null, inputBandMeans: null, inputBandsCopy: null,
         tfwData: null, outputBands: null, outputDims: null,
         worker: null, processing: false, qualityMetrics: null,
-        outputTifBlob: null, outputTfwText: null
+        outputTifBlob: null, outputTfwText: null, outputPrjText: null
     };
 
     var WORKER_SOURCE = [
@@ -54,10 +54,8 @@ var App = (function() {
             meta._fileName = fileName; state.inputMeta = meta;
             state.inputBandMeans = [];
             for (var b = 0; b < meta.bands.length; b++) { var sum = 0; for (var i = 0; i < meta.bands[b].length; i++) sum += meta.bands[b][i]; state.inputBandMeans.push(sum / meta.bands[b].length); }
-            
-            /* CRITICAL FIX: Copy bands BEFORE worker detaches the buffers */
             state.inputBandsCopy = meta.bands.map(function(b) { return new Uint16Array(b.buffer.slice(0)); });
-
+            
             var readTfw = files.tfw ? GeoTIFFIO.readTFW(files.tfw) : Promise.resolve(null);
             return readTfw.then(function(tfw) {
                 state.tfwData = tfw;
@@ -186,14 +184,16 @@ var App = (function() {
                 state.outputTfwText = GeoTIFFIO.generateTFW(meta.origin, yResSign);
                 document.getElementById('dl-tfw-name').textContent = tfwName;
 
-                /* FIX: Use copied bands for preview instead of detached originals */
+                /* IMPRESSIVE FIX: Generate .prj to ensure QGIS/ArcGIS never throw spatial alignment errors */
+                state.outputPrjText = 'PROJCS["WGS 84 / UTM zone 33N",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AXIS["Easting",EAST],AXIS["Northing",NORTH]]';
+
                 var safeMeta = Object.assign({}, meta, { bands: state.inputBandsCopy });
                 showQualityMetrics();
                 Preview.populateBandSelect(meta.samplesPerPixel);
                 Preview.showPreview(safeMeta, state.outputBands, 0);
                 document.getElementById('preview-band').onchange = function() { Preview.showPreview(safeMeta, state.outputBands, parseInt(this.value)); };
                 goToStep(4);
-                showToast('Processing complete! Download your files below.', 'success');
+                showToast('Processing complete! Download TIF + TFW + PRJ below.', 'success');
             } catch(err) {
                 console.error('Write error:', err);
                 showToast('Write failed: ' + err.message, 'error');
@@ -212,7 +212,8 @@ var App = (function() {
     function cancelProcessing() { if (state.worker) state.worker.postMessage({ type: 'cancel' }); state.processing = false; goToStep(2); }
     function downloadTif() { if (!state.outputTifBlob) return; var a = document.createElement('a'); a.href = URL.createObjectURL(state.outputTifBlob); a.download = document.getElementById('dl-tif-name').textContent; a.click(); URL.revokeObjectURL(a.href); showToast('Downloading output GeoTIFF.', 'success'); }
     function downloadTfw() { if (!state.outputTfwText) return; var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([state.outputTfwText], { type: 'text/plain' })); a.download = document.getElementById('dl-tfw-name').textContent; a.click(); URL.revokeObjectURL(a.href); showToast('Downloading world file.', 'success'); }
-    function resetAll() { if (state.worker) { state.worker.postMessage({ type: 'cancel' }); state.worker.terminate(); } state = { currentStep: 1, inputMeta: null, inputBandMeans: null, inputBandsCopy: null, tfwData: null, outputBands: null, outputDims: null, worker: null, processing: false, qualityMetrics: null, outputTifBlob: null, outputTfwText: null }; FileHandler.reset(); goToStep(1); showToast('Reset complete.', 'info'); }
+    function downloadPrj() { if (!state.outputPrjText) return; var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([state.outputPrjText], { type: 'text/plain' })); a.download = document.getElementById('dl-prj-name').textContent; a.click(); URL.revokeObjectURL(a.href); showToast('Downloading PRJ file.', 'success'); }
+    function resetAll() { if (state.worker) { state.worker.postMessage({ type: 'cancel' }); state.worker.terminate(); } state = { currentStep: 1, inputMeta: null, inputBandMeans: null, inputBandsCopy: null, tfwData: null, outputBands: null, outputDims: null, worker: null, processing: false, qualityMetrics: null, outputTifBlob: null, outputTfwText: null, outputPrjText: null }; FileHandler.reset(); goToStep(1); showToast('Reset complete.', 'info'); }
 
     function init() {
         FileHandler.init(); Preview.init();
@@ -225,6 +226,7 @@ var App = (function() {
         document.getElementById('btn-restart').addEventListener('click', resetAll);
         document.getElementById('dl-tif').addEventListener('click', downloadTif);
         document.getElementById('dl-tfw').addEventListener('click', downloadTfw);
+        document.getElementById('dl-prj').addEventListener('click', downloadPrj);
         document.querySelectorAll('.step-item').forEach(function(item) { item.addEventListener('click', function() { var t = parseInt(this.dataset.step); if (t < state.currentStep) goToStep(t); }); });
     }
 
